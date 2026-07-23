@@ -45,11 +45,17 @@ lan-play --relay-server-addr YOUR_HOST:11451
 ## Docker
 
 ```bash
+docker compose up -d --build
+```
+
+Or without Compose:
+
+```bash
 docker build -t slpserver .
 docker run -d -p 11451:11451/udp -p 11451:11451/tcp slpserver
 ```
 
-With simple auth:
+With simple auth, edit `command` in `compose.yml`, or:
 
 ```bash
 docker run -d -p 11451:11451/udp -p 11451:11451/tcp slpserver \

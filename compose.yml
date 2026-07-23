@@ -1,0 +1,19 @@
+services:
+  slpserver:
+    build: .
+    image: slpserver:local
+    container_name: slpserver
+    ports:
+      - "${SLP_PORT:-11451}:11451/udp"
+      - "${SLP_PORT:-11451}:11451/tcp"
+    environment:
+      SLP_PORT: "11451"
+      # Optional HTTP auth (same as --httpAuth / USE_HTTP_PROVIDER):
+      # USE_HTTP_PROVIDER: "https://example.com/auth"
+    # Optional simple auth:
+    # command: ["--port", "11451", "--simpleAuth", "user:secret"]
+    # Optional JSON auth (mount your own users file):
+    # volumes:
+    #   - ./users.json:/app/users.json:ro
+    # command: ["--port", "11451", "--jsonAuth", "/app/users.json"]
+    restart: unless-stopped
