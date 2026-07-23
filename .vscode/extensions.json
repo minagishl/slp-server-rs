@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "dprint.dprint",
+    "tamasfe.even-better-toml",
+    "EditorConfig.EditorConfig"
+  ]
+}

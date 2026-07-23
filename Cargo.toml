@@ -1,0 +1,44 @@
+[package]
+name = "slp-server-rs"
+version = "0.1.0"
+categories = ["network-programming", "command-line-utilities"]
+edition = "2021"
+keywords = ["switch", "lan-play", "nintendo", "udp", "relay"]
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/minagishl/slp-server-rs"
+rust-version = "1.75"
+description = "SLP Server (Rust) — lightweight, protocol-compatible rewrite of switch-lan-play server"
+
+[lib]
+name = "slp_server_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "slpserver"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+socket2 = { version = "0.5", features = ["all"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+sha1 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = "z"

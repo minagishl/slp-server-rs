@@ -1,0 +1,129 @@
+use std::sync::Arc;
+
+use clap::Parser;
+use slp_server_rs::auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
+use slp_server_rs::monitor::{self, MonitorState};
+use slp_server_rs::SlpServer;
+use tracing_subscriber::EnvFilter;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "slpserver",
+    version,
+    about = "SLP Server (Rust) — lightweight rewrite of switch-lan-play server (protocol-compatible)"
+)]
+struct Args {
+    /// UDP/TCP listen port (default: 11451)
+    #[arg(long, default_value_t = 11451, env = "SLP_PORT")]
+    port: u16,
+
+    /// Simple auth as username:password
+    #[arg(long = "simpleAuth", visible_alias = "simple-auth")]
+    simple_auth: Option<String>,
+
+    /// JSON user database path
+    #[arg(long = "jsonAuth", visible_alias = "json-auth")]
+    json_auth: Option<String>,
+
+    /// HTTP auth provider URL
+    #[arg(
+        long = "httpAuth",
+        visible_alias = "http-auth",
+        env = "USE_HTTP_PROVIDER"
+    )]
+    http_auth: Option<String>,
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    let args = Args::parse();
+
+    let auth: Option<Arc<dyn AuthProvider>> = match build_auth(&args).await {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("auth setup failed: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let monitor_state = MonitorState::new(VERSION);
+    let server = match SlpServer::bind(args.port, auth, Arc::clone(&monitor_state)).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("failed to bind UDP :{}: {e}", args.port);
+            std::process::exit(1);
+        }
+    };
+
+    let mon_port = args.port;
+    tokio::spawn(async move {
+        if let Err(e) = monitor::serve(mon_port, monitor_state).await {
+            eprintln!("monitor server error: {e}");
+        }
+    });
+
+    eprintln!(
+        "SLP Server (Rust) v{VERSION} listening on UDP :{}",
+        args.port
+    );
+
+    let running = Arc::clone(&server);
+    tokio::spawn(async move {
+        running.run().await;
+    });
+
+    shutdown_signal().await;
+    eprintln!("\nshutting down");
+}
+
+async fn build_auth(args: &Args) -> Result<Option<Arc<dyn AuthProvider>>, String> {
+    if let Some(url) = &args.http_auth {
+        eprintln!("using HttpAuthProvider url: {url}");
+        return Ok(Some(Arc::new(HttpAuthProvider::new(url.clone()))));
+    }
+    if let Some(path) = &args.json_auth {
+        eprintln!("using JsonAuthProvider file: {path}");
+        let p = JsonAuthProvider::open(path).await?;
+        return Ok(Some(Arc::new(p)));
+    }
+    if let Some(pair) = &args.simple_auth {
+        let p = SimpleAuthProvider::from_pair(pair)?;
+        let username = pair.split_once(':').map(|(u, _)| u).unwrap_or("");
+        eprintln!("using simple auth with username={username}");
+        return Ok(Some(Arc::new(p)));
+    }
+    Ok(None)
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install signal handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}

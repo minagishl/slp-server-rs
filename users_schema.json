@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/minagishl/slp-server-rs/users_schema.json",
+  "type": "object",
+  "title": "The User Database Schema",
+  "description": "User database for SLP Server (Rust), compatible with switch-lan-play.",
+  "definitions": {
+    "sha1": {
+      "description": "The password or sha1(password) of a user",
+      "type": ["object", "string"],
+      "required": ["sha1"],
+      "properties": {
+        "sha1": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{40}$"
+        }
+      }
+    }
+  },
+  "additionalProperties": {
+    "$ref": "#/definitions/sha1"
+  }
+}
