@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.85-alpine AS builder
+# Dependencies (icu_*/idna via reqwest) need rustc >= 1.86
+FROM rust:1.86-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /app
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release
 

@@ -7,7 +7,7 @@ keywords = ["switch", "lan-play", "nintendo", "udp", "relay"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/minagishl/slp-server-rs"
-rust-version = "1.75"
+rust-version = "1.86"
 description = "SLP Server (Rust) — lightweight, protocol-compatible rewrite of switch-lan-play server"
 
 [lib]
