@@ -59,3 +59,28 @@ See `SCENARIOS` in `bench/loadgen/src/bin/slp-bench.rs` for exact parameters.
 - macOS has no CPU pinning, and Apple silicon schedules threads on performance or efficiency cores freely.
   Medians over repetitions and the min–max range are reported for that reason.
 - Environment (hardware, OS, compiler, commit SHAs, arguments) is stored in each result file.
+
+## Experiments behind the defaults
+
+All numbers: median of 3 runs. Raw data is in `bench/results/`. macOS = Apple silicon, loopback;
+Linux = Docker Desktop VM (`bench/linux.sh`), so only ratios, not absolute values, are comparable.
+
+| Question                                                               | Result                                                                                                                                                                                                                                                                                                        | Decision                                                                                                                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Socket buffer size (`results/buffers.json`, `results/linux/perf.json`) | No loss difference between the OS default and 1-4 MiB below saturation on macOS. Saturated, queueing delay grows with the buffer: p50 27 ms (OS) / 37 ms (1 MiB) / 81 ms (2 MiB) / 150 ms (4 MiB). On Linux (default ~208 KiB) the burst scenario lost 0.57 % with the OS default and 0 % with 1 MiB or more. | 1 MiB                                                                                                                                                  |
+| Worker threads (`results/runtime.json`)                                | 0, 1 and 2 threads are indistinguishable in latency; 8 threads is worse (p99 and CPU, up to +50 % CPU under the monitor flood).                                                                                                                                                                               | 2 (isolates TLS handshakes and monitor work from the receive task; this reason is **not measured**, the HTTP backend in `auth-inflight` is plain HTTP) |
+| opt-level (`results/opt-level.json`, `results/linux/opt-level.json`)   | `z` -> `2`: 3-7 % less CPU per packet (macOS and Linux), +3-4 % saturation throughput on Linux, binary +0.5 MB. `3` is equal to `2`. LTO off: binary +25 %.                                                                                                                                                   | `2`, LTO, 1 codegen unit                                                                                                                               |
+| Hasher (`bench/hashbench`)                                             | ahash lookups are ~7 ns faster than SipHash (peer 11.6 vs 4.0 ns, IP cache 6.7 vs 2.6 ns), i.e. ~0.2 % of the 6 µs spent per packet.                                                                                                                                                                          | keep std SipHash (HashDoS resistance, no extra dependency)                                                                                             |
+| HTTP auth as a feature                                                 | reqwest + hyper + rustls are 1.56 MB of a 2.81 MB binary.                                                                                                                                                                                                                                                     | optional feature `http-auth`, on by default                                                                                                            |
+| Docker image                                                           | alpine + CA bundle 19.2 MB; `scratch` 4.9 MB (the binary is static and carries webpki roots). The original image was 18.5 MB.                                                                                                                                                                                 | `scratch`                                                                                                                                              |
+
+## Not measured
+
+- Windows: type-checks (`cargo check --target x86_64-pc-windows-gnu --no-default-features`) and
+  runs in CI, but no benchmark was run there.
+- Linux numbers come from a VM and from the commit before the `opt-level = 2` change; macOS numbers
+  are from the final commit.
+- Syscall counts on macOS (`dtruss` needs SIP disabled).
+- On macOS, `burst` and `broadcast-large` show a slightly _higher_ p50 than the first Rust version
+  (+17 % / +19 %) with far better p99. The cause was not investigated.
+- The benefit of 2 worker threads under TLS load (see above).
