@@ -360,7 +360,9 @@ fn run_one(args: &RunArgs, target: &str, sc: &Scenario, port: u16, extra: &[Stri
     }
     let lines: Vec<&str> = stderr_text
         .lines()
-        .filter(|l| l.starts_with("ALLOC_STATS"))
+        // The baseline server prints its in-place stats line without a newline, so the marker
+        // may follow other text on the same line.
+        .filter_map(|l| l.find("ALLOC_STATS").map(|i| &l[i..]))
         .collect();
     if lines.len() >= 2 {
         if let (Some(a), Some(b)) = (parse_alloc(lines[0]), parse_alloc(lines[lines.len() - 1])) {
@@ -501,7 +503,7 @@ fn run(args: RunArgs) {
 // report
 // ---------------------------------------------------------------------------------------------
 
-fn median(v: &mut Vec<f64>) -> Option<f64> {
+fn median(v: &mut [f64]) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
@@ -576,7 +578,7 @@ fn report(files: &[PathBuf]) {
                 continue;
             };
             let med = |f: &dyn Fn(&Value) -> Option<f64>| {
-                median(&mut rs.iter().filter_map(|r| f(r)).collect())
+                median(&mut rs.iter().filter_map(|r| f(r)).collect::<Vec<f64>>())
             };
             let lat = |k: &'static str| move |r: &Value| r["latency"][k].as_f64();
             let srv = |k: &'static str| move |r: &Value| r["server"][k].as_f64();
