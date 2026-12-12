@@ -52,6 +52,11 @@ struct Args {
     /// Maximum number of remembered LAN addresses
     #[arg(long, default_value_t = DEFAULT_MAX_IP_CACHE, env = "SLP_MAX_IP_CACHE")]
     max_ip_cache: usize,
+
+    /// Also broadcast to peers that have not authenticated (reference server behaviour).
+    /// Off by default: with auth enabled it exposes LAN traffic to anyone who can reach the port.
+    #[arg(long, env = "SLP_LEGACY_UNAUTH_BROADCAST")]
+    legacy_unauthenticated_broadcast: bool,
 }
 
 #[tokio::main]
@@ -83,6 +88,7 @@ async fn main() {
             max_peers: args.max_peers,
             max_pending: args.max_pending,
             max_ip_cache: args.max_ip_cache,
+            legacy_unauthenticated_broadcast: args.legacy_unauthenticated_broadcast,
             ..ServerConfig::default()
         },
         auth,

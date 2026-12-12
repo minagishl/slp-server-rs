@@ -67,6 +67,10 @@ pub struct ServerConfig {
     pub max_pending: usize,
     /// LAN addresses remembered for unicast routing.
     pub max_ip_cache: usize,
+    /// Forward broadcasts to peers that have not authenticated yet. The reference server does
+    /// this; it lets anyone who can reach the port read all LAN traffic of an auth-protected
+    /// server, so it is off by default. Only relevant when auth is enabled.
+    pub legacy_unauthenticated_broadcast: bool,
 }
 
 impl Default for ServerConfig {
@@ -80,6 +84,7 @@ impl Default for ServerConfig {
             max_peers: DEFAULT_MAX_PEERS,
             max_pending: DEFAULT_MAX_PENDING,
             max_ip_cache: DEFAULT_MAX_IP_CACHE,
+            legacy_unauthenticated_broadcast: false,
         }
     }
 }
@@ -314,6 +319,7 @@ pub struct SlpServer {
     auth_slots: Arc<Semaphore>,
     auth_timeout: Duration,
     stats_line: bool,
+    legacy_unauth_broadcast: bool,
     monitor: Arc<MonitorState>,
 }
 
@@ -356,6 +362,7 @@ impl SlpServer {
             auth_slots: Arc::new(Semaphore::new(config.max_auth_in_flight)),
             auth_timeout: config.auth_timeout,
             stats_line: config.stats_line,
+            legacy_unauth_broadcast: config.legacy_unauthenticated_broadcast,
             monitor,
         }))
     }
@@ -433,8 +440,7 @@ impl SlpServer {
     fn process(self: &Arc<Self>, rx: &mut RxBatch, n: usize, scratch: &mut Scratch) {
         let cx = Cx {
             auth_slots: &self.auth_slots,
-            // Reference behaviour: unauthenticated peers still receive broadcasts.
-            legacy_unauth_broadcast: true,
+            legacy_unauth_broadcast: self.legacy_unauth_broadcast,
             now: Instant::now(), // one clock read for the whole batch
         };
 
