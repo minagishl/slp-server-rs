@@ -482,7 +482,11 @@ fn run(args: RunArgs) {
                     );
                 }
                 results["runs"].as_array_mut().unwrap().push(r);
-                fs::write(&out_path, serde_json::to_string_pretty(&results).unwrap()).unwrap();
+                fs::write(
+                    &out_path,
+                    serde_json::to_string_pretty(&results).unwrap() + "\n",
+                )
+                .unwrap();
                 std::thread::sleep(Duration::from_millis(500));
             }
         }
