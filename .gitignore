@@ -3,3 +3,5 @@
 .DS_Store
 .env
 *.log
+bench/.work/
+bench/loadgen/target/
