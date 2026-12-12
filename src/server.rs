@@ -22,7 +22,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{self, MissedTickBehavior};
@@ -37,7 +36,7 @@ use crate::protocol::{
     ForwarderType, PacketHead, AUTH_RESPONSE_HASH_LEN, CHALLENGE_LEN, FRAG_HEADER_MIN,
     FRAG_OFF_DST, FRAG_OFF_SRC, IPV4_HEADER_MIN, IPV4_OFF_DST, IPV4_OFF_SRC, PEER_TIMEOUT_MS,
 };
-use crate::udp::{self, RxBatch, Tx};
+use crate::udp::{self, AppliedBuffers, BufferSizes, Listen, RxBatch, Tx};
 
 /// Default for [`ServerConfig::max_auth_in_flight`].
 pub const DEFAULT_MAX_AUTH_IN_FLIGHT: usize = 64;
@@ -52,6 +51,10 @@ const SWEEP_CHUNK: usize = 256;
 #[derive(Clone)]
 pub struct ServerConfig {
     pub port: u16,
+    /// Address to listen on.
+    pub listen: Listen,
+    /// Kernel socket buffer sizes to request (best effort).
+    pub buffers: BufferSizes,
     pub peer_timeout: Duration,
     /// Authentications that may run at the same time. When all slots are busy, further `AUTH_ME`
     /// packets are dropped (the client retries on its next keepalive); the receive loop never
@@ -77,6 +80,8 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             port: 11451,
+            listen: Listen::Auto,
+            buffers: BufferSizes::default(),
             peer_timeout: Duration::from_millis(PEER_TIMEOUT_MS),
             max_auth_in_flight: DEFAULT_MAX_AUTH_IN_FLIGHT,
             auth_timeout: Duration::from_secs(AUTH_TIMEOUT_SECS),
@@ -313,6 +318,7 @@ fn on_need_auth(peer: &mut Peer, cx: &Cx, ty: ForwarderType, d: &mut Dgram, scra
 
 pub struct SlpServer {
     socket: UdpSocket,
+    applied: AppliedBuffers,
     state: Mutex<State>,
     counters: Counters,
     auth: Option<Arc<dyn AuthProvider>>,
@@ -345,13 +351,14 @@ impl SlpServer {
         auth: Option<Arc<dyn AuthProvider>>,
         monitor: Arc<MonitorState>,
     ) -> io::Result<Arc<Self>> {
-        let socket = bind_udp(config.port)?;
+        let (socket, applied) = udp::bind(config.port, config.listen, config.buffers)?;
         let limits = PeerLimits {
             max_peers: config.max_peers,
             max_pending: config.max_pending,
         };
         Ok(Arc::new(Self {
             socket,
+            applied,
             state: Mutex::new(State {
                 peers: PeerManager::with_config(config.peer_timeout, limits, auth.is_some()),
                 ip_cache: IpCache::with_config(config.peer_timeout, config.max_ip_cache),
@@ -365,6 +372,11 @@ impl SlpServer {
             legacy_unauth_broadcast: config.legacy_unauthenticated_broadcast,
             monitor,
         }))
+    }
+
+    /// Kernel socket buffer sizes actually in effect (Linux reports twice the requested value).
+    pub fn applied_buffers(&self) -> AppliedBuffers {
+        self.applied
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -614,32 +626,4 @@ impl SlpServer {
         }
         lock(&self.state).peers.len()
     }
-}
-
-fn bind_udp(port: u16) -> io::Result<UdpSocket> {
-    // lan-play clients almost always speak IPv4. Prefer a plain IPv4 bind so
-    // replies are accepted by connected IPv4 UDP sockets (macOS dual-stack
-    // IPv6 sockets often break that path).
-    if let Ok(sock) = bind_v4(port) {
-        return Ok(sock);
-    }
-    // Fall back to dual-stack IPv6 when IPv4 is unavailable.
-    try_bind_v6_dual(port)
-}
-
-fn bind_v4(port: u16) -> io::Result<UdpSocket> {
-    let std_sock = std::net::UdpSocket::bind(("0.0.0.0", port))?;
-    std_sock.set_nonblocking(true)?;
-    UdpSocket::from_std(std_sock)
-}
-
-fn try_bind_v6_dual(port: u16) -> io::Result<UdpSocket> {
-    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_reuse_address(true)?;
-    socket.set_only_v6(false)?;
-    let addr = SocketAddr::from(([0u8; 16], port));
-    socket.bind(&addr.into())?;
-    socket.set_nonblocking(true)?;
-    let std_sock: std::net::UdpSocket = socket.into();
-    UdpSocket::from_std(std_sock)
 }

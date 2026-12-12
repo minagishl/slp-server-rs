@@ -1,9 +1,11 @@
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use clap::Parser;
 use slp_server_rs::auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
 use slp_server_rs::monitor::{self, MonitorState};
 use slp_server_rs::peer::{DEFAULT_MAX_IP_CACHE, DEFAULT_MAX_PEERS, DEFAULT_MAX_PENDING};
+use slp_server_rs::udp::{BufferSizes, Listen, DEFAULT_BUFFER_BYTES};
 use slp_server_rs::{ServerConfig, SlpServer};
 use tracing_subscriber::EnvFilter;
 
@@ -40,6 +42,20 @@ struct Args {
         env = "USE_HTTP_PROVIDER"
     )]
     http_auth: Option<String>,
+
+    /// Address to listen on (default: 0.0.0.0, falling back to dual-stack `::`).
+    /// `::` accepts IPv4 and IPv6 clients.
+    #[arg(long, env = "SLP_LISTEN")]
+    listen: Option<IpAddr>,
+
+    /// UDP receive buffer to request, in KiB; 0 keeps the OS default. The OS may clamp it
+    /// (Linux: net.core.rmem_max); the applied size is logged at startup.
+    #[arg(long, default_value_t = DEFAULT_BUFFER_BYTES / 1024, env = "SLP_RECV_BUFFER_KIB")]
+    recv_buffer_kib: usize,
+
+    /// UDP send buffer to request, in KiB; 0 keeps the OS default.
+    #[arg(long, default_value_t = DEFAULT_BUFFER_BYTES / 1024, env = "SLP_SEND_BUFFER_KIB")]
+    send_buffer_kib: usize,
 
     /// Maximum number of tracked peers
     #[arg(long, default_value_t = DEFAULT_MAX_PEERS, env = "SLP_MAX_PEERS")]
@@ -85,6 +101,11 @@ async fn main() {
     let server = match SlpServer::bind_with(
         ServerConfig {
             port: args.port,
+            listen: args.listen.map_or(Listen::Auto, Listen::Addr),
+            buffers: BufferSizes {
+                recv: kib(args.recv_buffer_kib),
+                send: kib(args.send_buffer_kib),
+            },
             max_peers: args.max_peers,
             max_pending: args.max_pending,
             max_ip_cache: args.max_ip_cache,
@@ -114,6 +135,12 @@ async fn main() {
         "SLP Server (Rust) v{VERSION} listening on UDP :{}",
         args.port
     );
+    let applied = server.applied_buffers();
+    eprintln!(
+        "socket buffers: recv={} KiB, send={} KiB (as reported by the OS)",
+        applied.recv / 1024,
+        applied.send / 1024
+    );
 
     let running = Arc::clone(&server);
     tokio::spawn(async move {
@@ -122,6 +149,10 @@ async fn main() {
 
     shutdown_signal().await;
     eprintln!("\nshutting down");
+}
+
+fn kib(n: usize) -> Option<usize> {
+    (n > 0).then(|| n.saturating_mul(1024))
 }
 
 async fn build_auth(args: &Args) -> Result<Option<Arc<dyn AuthProvider>>, String> {
