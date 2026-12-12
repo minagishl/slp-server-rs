@@ -86,14 +86,20 @@ async fn a_burst_is_delivered_complete_and_in_order() {
     drain(&a).await;
     drain(&b).await;
 
-    for i in 0..1500u32 {
-        let mut pkt = ipv4_packet(IP_A, IP_B, 0);
-        pkt.extend_from_slice(&i.to_be_bytes());
-        a.send(&pkt).await.unwrap();
-    }
-    for i in 0..1500u32 {
-        let got = recv_exact(&b, Duration::from_secs(2)).await;
-        assert_eq!(&got[got.len() - 4..], &i.to_be_bytes(), "packet {i}");
+    // Bursts stay below the client's default receive buffer (Linux: ~200 KiB, about 250
+    // small datagrams) so that only the server's behaviour is under test.
+    for burst in 0..10u32 {
+        for k in 0..150u32 {
+            let i = burst * 150 + k;
+            let mut pkt = ipv4_packet(IP_A, IP_B, 0);
+            pkt.extend_from_slice(&i.to_be_bytes());
+            a.send(&pkt).await.unwrap();
+        }
+        for k in 0..150u32 {
+            let i = burst * 150 + k;
+            let got = recv_exact(&b, Duration::from_secs(2)).await;
+            assert_eq!(&got[got.len() - 4..], &i.to_be_bytes(), "packet {i}");
+        }
     }
 }
 
