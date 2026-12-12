@@ -3,7 +3,8 @@ use std::sync::Arc;
 use clap::Parser;
 use slp_server_rs::auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
 use slp_server_rs::monitor::{self, MonitorState};
-use slp_server_rs::SlpServer;
+use slp_server_rs::peer::{DEFAULT_MAX_IP_CACHE, DEFAULT_MAX_PEERS, DEFAULT_MAX_PENDING};
+use slp_server_rs::{ServerConfig, SlpServer};
 use tracing_subscriber::EnvFilter;
 
 #[cfg(feature = "alloc-stats")]
@@ -39,6 +40,18 @@ struct Args {
         env = "USE_HTTP_PROVIDER"
     )]
     http_auth: Option<String>,
+
+    /// Maximum number of tracked peers
+    #[arg(long, default_value_t = DEFAULT_MAX_PEERS, env = "SLP_MAX_PEERS")]
+    max_peers: usize,
+
+    /// Maximum number of peers waiting for authentication
+    #[arg(long, default_value_t = DEFAULT_MAX_PENDING, env = "SLP_MAX_PENDING")]
+    max_pending: usize,
+
+    /// Maximum number of remembered LAN addresses
+    #[arg(long, default_value_t = DEFAULT_MAX_IP_CACHE, env = "SLP_MAX_IP_CACHE")]
+    max_ip_cache: usize,
 }
 
 #[tokio::main]
@@ -64,7 +77,19 @@ async fn main() {
     };
 
     let monitor_state = MonitorState::new(VERSION);
-    let server = match SlpServer::bind(args.port, auth, Arc::clone(&monitor_state)).await {
+    let server = match SlpServer::bind_with(
+        ServerConfig {
+            port: args.port,
+            max_peers: args.max_peers,
+            max_pending: args.max_pending,
+            max_ip_cache: args.max_ip_cache,
+            ..ServerConfig::default()
+        },
+        auth,
+        Arc::clone(&monitor_state),
+    )
+    .await
+    {
         Ok(s) => s,
         Err(e) => {
             eprintln!("failed to bind UDP :{}: {e}", args.port);

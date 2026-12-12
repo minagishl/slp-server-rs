@@ -29,7 +29,10 @@ use tokio::time::{self, MissedTickBehavior};
 
 use crate::auth::AuthProvider;
 use crate::monitor::MonitorState;
-use crate::peer::{read_ipv4_be, IpCache, Peer, PeerLimits, PeerManager};
+use crate::peer::{
+    read_ipv4_be, IpCache, Peer, PeerLimits, PeerManager, DEFAULT_MAX_IP_CACHE, DEFAULT_MAX_PEERS,
+    DEFAULT_MAX_PENDING,
+};
 use crate::protocol::{
     ForwarderType, PacketHead, AUTH_RESPONSE_HASH_LEN, CHALLENGE_LEN, FRAG_HEADER_MIN,
     FRAG_OFF_DST, FRAG_OFF_SRC, IPV4_HEADER_MIN, IPV4_OFF_DST, IPV4_OFF_SRC, PEER_TIMEOUT_MS,
@@ -58,6 +61,12 @@ pub struct ServerConfig {
     pub auth_timeout: Duration,
     /// Print the in-place traffic line to stderr every second (default: only on a terminal).
     pub stats_line: bool,
+    /// Peers tracked at once. New peers are refused (never evicting live ones) beyond this.
+    pub max_peers: usize,
+    /// Peers allowed to sit unauthenticated at once (only meaningful with auth enabled).
+    pub max_pending: usize,
+    /// LAN addresses remembered for unicast routing.
+    pub max_ip_cache: usize,
 }
 
 impl Default for ServerConfig {
@@ -68,6 +77,9 @@ impl Default for ServerConfig {
             max_auth_in_flight: DEFAULT_MAX_AUTH_IN_FLIGHT,
             auth_timeout: Duration::from_secs(AUTH_TIMEOUT_SECS),
             stats_line: io::stderr().is_terminal(),
+            max_peers: DEFAULT_MAX_PEERS,
+            max_pending: DEFAULT_MAX_PENDING,
+            max_ip_cache: DEFAULT_MAX_IP_CACHE,
         }
     }
 }
@@ -328,12 +340,15 @@ impl SlpServer {
         monitor: Arc<MonitorState>,
     ) -> io::Result<Arc<Self>> {
         let socket = bind_udp(config.port)?;
-        let limits = PeerLimits::default();
+        let limits = PeerLimits {
+            max_peers: config.max_peers,
+            max_pending: config.max_pending,
+        };
         Ok(Arc::new(Self {
             socket,
             state: Mutex::new(State {
                 peers: PeerManager::with_config(config.peer_timeout, limits, auth.is_some()),
-                ip_cache: IpCache::with_timeout(config.peer_timeout),
+                ip_cache: IpCache::with_config(config.peer_timeout, config.max_ip_cache),
                 online: 0,
             }),
             counters: Counters::default(),
