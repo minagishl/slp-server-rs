@@ -17,14 +17,21 @@ pub struct Peer {
     pub user: Option<User>,
     /// Challenge buffer: `[status:1][random:64]`. Status `0xFF` while filling.
     pub challenge: Option<Vec<u8>>,
+    /// Unique per peer *incarnation*: a peer that expired or was removed and then reconnects
+    /// gets a new session, so a result computed for the old one can be recognised and dropped.
+    pub session: u64,
+    /// A verification for this session is running; further `AUTH_ME` packets are ignored.
+    pub auth_in_flight: bool,
 }
 
 impl Peer {
-    fn new(addr: SocketAddr) -> Self {
+    fn new(addr: SocketAddr, session: u64) -> Self {
         Self {
             addr,
             user: None,
             challenge: None,
+            session,
+            auth_in_flight: false,
         }
     }
 
@@ -41,6 +48,7 @@ struct CacheItem {
 pub struct PeerManager {
     map: HashMap<SocketAddr, CacheItem>,
     timeout: Duration,
+    next_session: u64,
 }
 
 impl PeerManager {
@@ -52,17 +60,36 @@ impl PeerManager {
         Self {
             map: HashMap::new(),
             timeout,
+            next_session: 0,
         }
     }
 
     pub fn get_or_insert(&mut self, addr: SocketAddr) -> &mut Peer {
         let expire_at = Instant::now() + self.timeout;
-        let entry = self.map.entry(addr).or_insert_with(|| CacheItem {
-            expire_at,
-            peer: Peer::new(addr),
+        let next_session = &mut self.next_session;
+        let entry = self.map.entry(addr).or_insert_with(|| {
+            *next_session += 1;
+            CacheItem {
+                expire_at,
+                peer: Peer::new(addr, *next_session),
+            }
         });
         entry.expire_at = expire_at;
         &mut entry.peer
+    }
+
+    /// Mark the peer authenticated, but only if it is still the incarnation (`session`) the
+    /// verification was started for. Returns whether the result was applied.
+    pub fn mark_authenticated(&mut self, addr: SocketAddr, session: u64, username: &str) -> bool {
+        match self.map.get_mut(&addr) {
+            Some(item) if item.peer.session == session => {
+                item.peer.user = Some(User {
+                    username: username.to_owned(),
+                });
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn get(&self, addr: SocketAddr) -> Option<&Peer> {
@@ -163,6 +190,23 @@ mod tests {
             username: "a".into(),
         });
         assert_eq!(pm.len(), 1);
+        assert!(pm.get(addr).unwrap().is_authenticated());
+    }
+
+    #[test]
+    fn reconnecting_peer_gets_a_new_session() {
+        let mut pm = PeerManager::new();
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4000);
+        let first = pm.get_or_insert(addr).session;
+        assert_eq!(pm.get_or_insert(addr).session, first, "same incarnation");
+        assert!(pm.remove(addr));
+        let second = pm.get_or_insert(addr).session;
+        assert_ne!(first, second);
+
+        // A result computed for the first incarnation must not authenticate the second.
+        assert!(!pm.mark_authenticated(addr, first, "alice"));
+        assert!(!pm.get(addr).unwrap().is_authenticated());
+        assert!(pm.mark_authenticated(addr, second, "alice"));
         assert!(pm.get(addr).unwrap().is_authenticated());
     }
 

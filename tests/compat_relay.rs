@@ -205,6 +205,7 @@ async fn peer_timeout_removes_idle_clients() {
         ServerConfig {
             port: 0,
             peer_timeout: Duration::from_millis(150),
+            ..ServerConfig::default()
         },
         None,
     )
@@ -232,6 +233,7 @@ async fn ip_cache_timeout_falls_back_to_broadcast() {
         ServerConfig {
             port: 0,
             peer_timeout: Duration::from_millis(150),
+            ..ServerConfig::default()
         },
         None,
     )

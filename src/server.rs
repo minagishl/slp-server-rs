@@ -1,17 +1,17 @@
 //! UDP switch-lan-play relay server (protocol-compatible).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
-use tokio::sync::Mutex;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time;
 
 use crate::auth::AuthProvider;
 use crate::monitor::MonitorState;
-use crate::peer::{read_ipv4_be, IpCache, PeerManager, User};
+use crate::peer::{read_ipv4_be, IpCache, PeerManager};
 use crate::protocol::{
     ForwarderType, PacketHead, AUTH_RESPONSE_HASH_LEN, CHALLENGE_LEN, FRAG_HEADER_MIN,
     FRAG_OFF_DST, FRAG_OFF_SRC, IPV4_HEADER_MIN, IPV4_OFF_DST, IPV4_OFF_SRC, PEER_TIMEOUT_MS,
@@ -27,6 +27,12 @@ struct Traffic {
 pub struct ServerConfig {
     pub port: u16,
     pub peer_timeout: Duration,
+    /// Authentications that may run at the same time. When all slots are busy, further `AUTH_ME`
+    /// packets are dropped (the client retries on its next keepalive); the receive loop never
+    /// waits for a slot.
+    pub max_auth_in_flight: usize,
+    /// Upper bound for one verification (`AuthProvider::verify`).
+    pub auth_timeout: Duration,
 }
 
 impl Default for ServerConfig {
@@ -34,6 +40,48 @@ impl Default for ServerConfig {
         Self {
             port: 11451,
             peer_timeout: Duration::from_millis(PEER_TIMEOUT_MS),
+            max_auth_in_flight: DEFAULT_MAX_AUTH_IN_FLIGHT,
+            auth_timeout: Duration::from_secs(AUTH_TIMEOUT_SECS),
+        }
+    }
+}
+
+/// Default for [`ServerConfig::max_auth_in_flight`].
+pub const DEFAULT_MAX_AUTH_IN_FLIGHT: usize = 64;
+/// Reference server timeout for a single verification.
+const AUTH_TIMEOUT_SECS: u64 = 5;
+
+/// Poisoning only means another thread panicked while holding the lock; the tables stay usable.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Everything a spawned verification needs; owned so the receive loop can move on.
+struct AuthJob {
+    addr: SocketAddr,
+    session: u64,
+    username: String,
+    response: [u8; AUTH_RESPONSE_HASH_LEN],
+    challenge: [u8; CHALLENGE_LEN - 1],
+    /// Held for the lifetime of the verification; releases the concurrency slot on drop.
+    _permit: OwnedSemaphorePermit,
+}
+
+/// Clears `auth_in_flight` however the verification task ends (done, timed out, panicked or
+/// cancelled), but only for the peer incarnation it was started for.
+struct InFlightGuard {
+    server: Arc<SlpServer>,
+    addr: SocketAddr,
+    session: u64,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut peers = lock(&self.server.peers);
+        if let Some(peer) = peers.get_mut(self.addr) {
+            if peer.session == self.session {
+                peer.auth_in_flight = false;
+            }
         }
     }
 }
@@ -44,6 +92,8 @@ pub struct SlpServer {
     ip_cache: Mutex<IpCache>,
     traffic: Mutex<Traffic>,
     auth: Option<Arc<dyn AuthProvider>>,
+    auth_slots: Arc<Semaphore>,
+    auth_timeout: Duration,
     monitor: Arc<MonitorState>,
 }
 
@@ -79,6 +129,8 @@ impl SlpServer {
                 download: 0,
             }),
             auth,
+            auth_slots: Arc::new(Semaphore::new(config.max_auth_in_flight)),
+            auth_timeout: config.auth_timeout,
             monitor,
         }))
     }
@@ -89,21 +141,21 @@ impl SlpServer {
 
     /// Live peer count (same as Node `getClientSize()`).
     pub async fn client_count(&self) -> usize {
-        self.peers.lock().await.len()
+        lock(&self.peers).len()
     }
 
     /// Drop idle peers / IP cache entries (same work as the 1s stats tick).
     pub async fn clear_expire(&self) {
-        let mut peers = self.peers.lock().await;
+        let mut peers = lock(&self.peers);
         peers.clear_expire();
         let n = peers.len();
         drop(peers);
         self.monitor.set_online(n);
-        self.ip_cache.lock().await.clear_expire();
+        lock(&self.ip_cache).clear_expire();
     }
 
-    async fn sync_online(&self) {
-        let n = self.peers.lock().await.len();
+    fn sync_online(&self) {
+        let n = lock(&self.peers).len();
         self.monitor.set_online(n);
     }
 
@@ -134,15 +186,15 @@ impl SlpServer {
         loop {
             interval.tick().await;
             let (clients, up, down) = {
-                let mut peers = self.peers.lock().await;
+                let mut peers = lock(&self.peers);
                 peers.clear_expire();
                 let clients = peers.len();
                 self.monitor.set_online(clients);
 
-                let mut ip_cache = self.ip_cache.lock().await;
+                let mut ip_cache = lock(&self.ip_cache);
                 ip_cache.clear_expire();
 
-                let mut traffic = self.traffic.lock().await;
+                let mut traffic = lock(&self.traffic);
                 let up = traffic.upload;
                 let down = traffic.download;
                 traffic.upload = 0;
@@ -160,9 +212,9 @@ impl SlpServer {
         }
     }
 
-    async fn on_message(&self, msg: &[u8], addr: SocketAddr) {
+    async fn on_message(self: &Arc<Self>, msg: &[u8], addr: SocketAddr) {
         {
-            let mut traffic = self.traffic.lock().await;
+            let mut traffic = lock(&self.traffic);
             traffic.download += msg.len() as u64;
         }
 
@@ -180,20 +232,18 @@ impl SlpServer {
 
         if self.auth.is_some() {
             let needs_auth = {
-                let mut peers = self.peers.lock().await;
+                let mut peers = lock(&self.peers);
                 let peer = peers.get_or_insert(addr);
                 !peer.is_authenticated()
             };
-            self.sync_online().await;
+            self.sync_online();
             if needs_auth {
                 self.on_need_auth(addr, head.ty, payload).await;
                 return;
             }
         } else {
-            let mut peers = self.peers.lock().await;
-            peers.get_or_insert(addr);
-            drop(peers);
-            self.sync_online().await;
+            lock(&self.peers).get_or_insert(addr);
+            self.sync_online();
         }
 
         self.on_packet(addr, head.ty, payload).await;
@@ -209,67 +259,18 @@ impl SlpServer {
         }
     }
 
-    async fn on_need_auth(&self, addr: SocketAddr, ty: ForwarderType, payload: &[u8]) {
-        let Some(provider) = self.auth.as_ref() else {
+    async fn on_need_auth(self: &Arc<Self>, addr: SocketAddr, ty: ForwarderType, payload: &[u8]) {
+        if self.auth.is_none() {
             return;
-        };
+        }
 
         if ty == ForwarderType::AuthMe {
-            let challenge = {
-                let mut peers = self.peers.lock().await;
-                peers.get_or_insert(addr).challenge.clone()
-            };
-
-            let Some(challenge) = challenge else {
-                return;
-            };
-            if payload.len() <= AUTH_RESPONSE_HASH_LEN {
-                return;
-            }
-
-            let response = &payload[..AUTH_RESPONSE_HASH_LEN];
-            let username = match std::str::from_utf8(&payload[AUTH_RESPONSE_HASH_LEN..]) {
-                Ok(s) => s,
-                Err(_) => return,
-            };
-            let challenge_bytes = &challenge[1..];
-
-            let result = tokio::time::timeout(
-                Duration::from_secs(5),
-                provider.verify(username, challenge_bytes, response),
-            )
-            .await;
-
-            match result {
-                Ok(Ok(true)) => {
-                    let mut peers = self.peers.lock().await;
-                    if let Some(peer) = peers.get_mut(addr) {
-                        peer.user = Some(User {
-                            username: username.to_string(),
-                        });
-                    }
-                }
-                Ok(Ok(false)) => {
-                    let err = "Error when login: Wrong password";
-                    eprintln!("{err} user: {username}");
-                    self.send_info(addr, err).await;
-                }
-                Ok(Err(e)) => {
-                    let err = format!("Error when login: {e}");
-                    eprintln!("{err} user: {username}");
-                    self.send_info(addr, &err).await;
-                }
-                Err(_) => {
-                    let err = "Error when login: Timeout";
-                    eprintln!("{err} user: {username}");
-                    self.send_info(addr, err).await;
-                }
-            }
+            self.start_auth(addr, payload);
             return;
         }
 
         let challenge = {
-            let mut peers = self.peers.lock().await;
+            let mut peers = lock(&self.peers);
             let peer = peers.get_or_insert(addr);
             if peer.challenge.is_none() {
                 let mut buf = vec![0u8; CHALLENGE_LEN];
@@ -286,6 +287,88 @@ impl SlpServer {
         self.send_to(addr, ForwarderType::AuthMe, &challenge).await;
     }
 
+    /// Validate an `AUTH_ME` packet and hand the verification to its own task, so a slow
+    /// provider (HTTP, disk) never stalls the receive loop. Nothing here awaits.
+    fn start_auth(self: &Arc<Self>, addr: SocketAddr, payload: &[u8]) {
+        if payload.len() <= AUTH_RESPONSE_HASH_LEN {
+            return;
+        }
+        let Ok(username) = std::str::from_utf8(&payload[AUTH_RESPONSE_HASH_LEN..]) else {
+            return;
+        };
+
+        let job = {
+            let mut peers = lock(&self.peers);
+            let peer = peers.get_or_insert(addr);
+            // A response is only meaningful for a challenge we issued, and only one verification
+            // per peer may run at a time.
+            let Some(challenge) = peer.challenge.as_ref() else {
+                return;
+            };
+            if peer.auth_in_flight {
+                return;
+            }
+            let Ok(permit) = Arc::clone(&self.auth_slots).try_acquire_owned() else {
+                tracing::debug!("auth slots exhausted; dropping AUTH_ME from {addr}");
+                return;
+            };
+            peer.auth_in_flight = true;
+
+            let mut job = AuthJob {
+                addr,
+                session: peer.session,
+                username: username.to_owned(),
+                response: [0; AUTH_RESPONSE_HASH_LEN],
+                challenge: [0; CHALLENGE_LEN - 1],
+                _permit: permit,
+            };
+            job.response
+                .copy_from_slice(&payload[..AUTH_RESPONSE_HASH_LEN]);
+            job.challenge.copy_from_slice(&challenge[1..]);
+            job
+        };
+
+        let server = Arc::clone(self);
+        tokio::spawn(async move { server.run_auth(job).await });
+    }
+
+    async fn run_auth(self: Arc<Self>, job: AuthJob) {
+        let Some(provider) = self.auth.as_ref() else {
+            return;
+        };
+        let _guard = InFlightGuard {
+            server: Arc::clone(&self),
+            addr: job.addr,
+            session: job.session,
+        };
+
+        let result = time::timeout(
+            self.auth_timeout,
+            provider.verify(&job.username, &job.challenge, &job.response),
+        )
+        .await;
+
+        let failure = match result {
+            Ok(Ok(true)) => {
+                lock(&self.peers).mark_authenticated(job.addr, job.session, &job.username);
+                return;
+            }
+            Ok(Ok(false)) => "Error when login: Wrong password".to_string(),
+            Ok(Err(e)) => format!("Error when login: {e}"),
+            Err(_) => "Error when login: Timeout".to_string(),
+        };
+
+        // The peer may have expired or reconnected while we waited: that is a different
+        // session now, and an error meant for the old one must not reach it.
+        let current = lock(&self.peers)
+            .get(job.addr)
+            .is_some_and(|peer| peer.session == job.session);
+        if current {
+            eprintln!("{failure} user: {:?}", job.username);
+            self.send_info(job.addr, &failure).await;
+        }
+    }
+
     async fn on_ipv4(&self, addr: SocketAddr, payload: &[u8]) {
         if payload.len() <= IPV4_HEADER_MIN {
             return;
@@ -298,7 +381,7 @@ impl SlpServer {
         };
 
         {
-            let mut cache = self.ip_cache.lock().await;
+            let mut cache = lock(&self.ip_cache);
             cache.set(src, addr);
         }
 
@@ -317,7 +400,7 @@ impl SlpServer {
         };
 
         {
-            let mut cache = self.ip_cache.lock().await;
+            let mut cache = lock(&self.ip_cache);
             cache.set(src, addr);
         }
 
@@ -327,7 +410,7 @@ impl SlpServer {
 
     async fn forward(&self, from: SocketAddr, ty: ForwarderType, payload: &[u8], dst_ip: u32) {
         let target = {
-            let cache = self.ip_cache.lock().await;
+            let cache = lock(&self.ip_cache);
             cache.get(dst_ip)
         };
 
@@ -357,12 +440,12 @@ impl SlpServer {
 
     async fn send_raw(&self, addr: SocketAddr, msg: &[u8]) {
         {
-            let mut traffic = self.traffic.lock().await;
+            let mut traffic = lock(&self.traffic);
             traffic.upload += msg.len() as u64;
         }
         if let Err(e) = self.socket.send_to(msg, addr).await {
             tracing::debug!("send error to {addr}: {e}");
-            let mut peers = self.peers.lock().await;
+            let mut peers = lock(&self.peers);
             peers.remove(addr);
             let n = peers.len();
             drop(peers);
@@ -372,7 +455,7 @@ impl SlpServer {
 
     async fn send_broadcast(&self, except: SocketAddr, ty: ForwarderType, payload: &[u8]) {
         let targets: Vec<SocketAddr> = {
-            let peers = self.peers.lock().await;
+            let peers = lock(&self.peers);
             peers.all_except(except).map(|p| p.addr).collect()
         };
         for addr in targets {
