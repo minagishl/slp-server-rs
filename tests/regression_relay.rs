@@ -104,13 +104,15 @@ async fn a_burst_is_delivered_complete_and_in_order() {
 }
 
 #[tokio::test]
-async fn unknown_packet_types_do_not_create_peers_or_replies() {
+async fn unknown_packet_types_act_as_keepalives_like_the_reference() {
+    // The reference server registers the sender of any datagram except an unencrypted Ping, and
+    // never answers an unknown type (tests/differential.rs pins the same behaviour).
     let h = start_server(None).await;
     let c = client(h.port).await;
     c.send(&[0x7f, 1, 2, 3]).await.unwrap();
     c.send(&[0x55, 1, 2, 3]).await.unwrap();
     assert!(recv_opt(&c, Duration::from_millis(150)).await.is_none());
-    assert_eq!(h.server.client_count().await, 0);
+    assert_eq!(h.server.client_count().await, 1);
 }
 
 #[tokio::test]

@@ -182,9 +182,13 @@ impl State {
     /// Handle one received datagram. Pure computation: queues replies/forwards in `scratch.tx`
     /// (referencing the datagram's slot) and verification work in `scratch.jobs`.
     fn handle(&mut self, cx: &Cx, d: &mut Dgram, scratch: &mut Scratch) {
-        let Some(head) = PacketHead::parse(d.buf[0]) else {
-            return;
-        };
+        // Like the reference server, a datagram of an unknown type is not an error: it refreshes
+        // (or creates) the sender's peer entry exactly like a keepalive, and it triggers the
+        // auth challenge for an unauthenticated peer. Clients only ever send known types.
+        let head = PacketHead::parse(d.buf[0]).unwrap_or(PacketHead {
+            ty: ForwarderType::Keepalive,
+            is_encrypted: false,
+        });
 
         // Unencrypted Ping is answered before auth (latency probes): echo the first bytes.
         if head.ty == ForwarderType::Ping && !head.is_encrypted {
