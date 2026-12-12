@@ -74,6 +74,23 @@ Linux = Docker Desktop VM (`bench/linux.sh`), so only ratios, not absolute value
 | HTTP auth as a feature                                                 | reqwest + hyper + rustls are 1.56 MB of a 2.81 MB binary.                                                                                                                                                                                                                                                     | optional feature `http-auth`, on by default                                                                                                            |
 | Docker image                                                           | alpine + CA bundle 19.2 MB; `scratch` 4.9 MB (the binary is static and carries webpki roots). The original image was 18.5 MB.                                                                                                                                                                                 | `scratch`                                                                                                                                              |
 
+## Burst / broadcast p50 on macOS: not a regression
+
+The first full run showed a higher p50 for the optimized server in `burst` (391 vs 335 us) and
+`broadcast-large` (2403 vs 2017 us). Re-measured with 5-7 repetitions in the same session
+(`results/p50-investigation.json`, `results/p50-rounds.json`):
+
+| Scenario        | rust-baseline | rust-optimized |
+| --------------- | ------------: | -------------: |
+| broadcast-large |       2246 us |        2198 us |
+| burst           |        353 us |         396 us |
+| burst (again)   |        387 us |         386 us |
+
+- The _baseline's_ burst p50 itself moved between 335 and 387 us across runs, so a 40 us difference
+  is within the machine's drift (no CPU pinning on macOS), not a code effect.
+- Worker threads (0 / 2 / 8) and removing the `MAX_ROUNDS` yield (`results/p50-rounds.json`) change nothing.
+- In the final comparison both servers measure the same p50; the p99 improvement is unaffected.
+
 ## Not measured
 
 - Windows: type-checks (`cargo check --target x86_64-pc-windows-gnu --no-default-features`) and
@@ -81,6 +98,4 @@ Linux = Docker Desktop VM (`bench/linux.sh`), so only ratios, not absolute value
 - Linux numbers come from a VM and from the commit before the `opt-level = 2` change; macOS numbers
   are from the final commit.
 - Syscall counts on macOS (`dtruss` needs SIP disabled).
-- On macOS, `burst` and `broadcast-large` show a slightly _higher_ p50 than the first Rust version
-  (+17 % / +19 %) with far better p99. The cause was not investigated.
 - The benefit of 2 worker threads under TLS load (see above).
