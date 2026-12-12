@@ -75,6 +75,10 @@ pub fn bind(
     Ok((socket, applied))
 }
 
+fn clamp_buffer(n: usize) -> usize {
+    n.min(i32::MAX as usize)
+}
+
 fn bind_one(ip: IpAddr, port: u16, requested: BufferSizes) -> io::Result<UdpSocket> {
     let domain = if ip.is_ipv4() {
         Domain::IPV4
@@ -88,12 +92,14 @@ fn bind_one(ip: IpAddr, port: u16, requested: BufferSizes) -> io::Result<UdpSock
     }
     // Buffer sizes are best effort: an OS limit (e.g. `net.core.rmem_max`) must not stop startup.
     // Set before bind so the kernel sizes its queues for the final configuration.
-    if let Some(n) = requested.recv {
+    // socket2 casts the size to a C `int`: an oversized request would wrap to 0 (or negative) and
+    // on Windows really shrink the buffer to nothing. Clamp it; the OS then caps it further.
+    if let Some(n) = requested.recv.map(clamp_buffer) {
         if let Err(e) = socket.set_recv_buffer_size(n) {
             tracing::warn!("could not set SO_RCVBUF to {n}: {e}");
         }
     }
-    if let Some(n) = requested.send {
+    if let Some(n) = requested.send.map(clamp_buffer) {
         if let Err(e) = socket.set_send_buffer_size(n) {
             tracing::warn!("could not set SO_SNDBUF to {n}: {e}");
         }
