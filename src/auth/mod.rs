@@ -17,6 +17,7 @@ pub use simple::SimpleAuthProvider;
 use sha1::{Digest, Sha1};
 use std::future::Future;
 use std::pin::Pin;
+use subtle::ConstantTimeEq;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -60,11 +61,12 @@ pub trait AuthProvider: Send + Sync {
 }
 
 /// Shared verify logic: `SHA1(password_sha1 || challenge) == response`.
-pub async fn verify_with_password_sha1(
-    password_sha1: &[u8],
-    challenge: &[u8],
-    response: &[u8],
-) -> bool {
+///
+/// Pure CPU work with no suspension point, so it is a plain function. The digests are compared
+/// in constant time: the response is attacker-controlled and the expected value is secret
+/// material derived from the password hash.
+pub fn verify_with_password_sha1(password_sha1: &[u8], challenge: &[u8], response: &[u8]) -> bool {
+    // Lengths are public (fixed by the protocol), so an early return leaks nothing.
     if response.len() != 20 || password_sha1.len() != 20 {
         return false;
     }
@@ -72,7 +74,7 @@ pub async fn verify_with_password_sha1(
     hasher.update(password_sha1);
     hasher.update(challenge);
     let digest = hasher.finalize();
-    digest.as_slice() == response
+    digest.as_slice().ct_eq(response).into()
 }
 
 /// SHA1 digest of arbitrary data (password string or buffer).
@@ -83,19 +85,28 @@ pub fn sha1_bytes(data: impl AsRef<[u8]>) -> [u8; 20] {
 }
 
 /// Parse a 40-char hex SHA1 into 20 bytes.
+///
+/// Strict: only `0-9a-fA-F`. (`u8::from_str_radix` would also accept a leading `+`.)
 pub fn parse_sha1_hex(hex: &str) -> Result<[u8; 20], AuthError> {
-    if hex.len() != 40 {
-        return Err(AuthError::new(
-            AuthErrorKind::UpstreamError,
-            "invalid sha1 hex length",
-        ));
+    fn nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bad = |what| AuthError::new(AuthErrorKind::UpstreamError, what);
+    let bytes = hex.as_bytes();
+    if bytes.len() != 40 {
+        return Err(bad("invalid sha1 hex length"));
     }
     let mut out = [0u8; 20];
-    for (i, chunk) in hex.as_bytes().chunks(2).enumerate() {
-        let s = std::str::from_utf8(chunk)
-            .map_err(|_| AuthError::new(AuthErrorKind::UpstreamError, "invalid sha1 hex"))?;
-        out[i] = u8::from_str_radix(s, 16)
-            .map_err(|_| AuthError::new(AuthErrorKind::UpstreamError, "invalid sha1 hex"))?;
+    for (o, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        match (nibble(pair[0]), nibble(pair[1])) {
+            (Some(hi), Some(lo)) => *o = hi << 4 | lo,
+            _ => return Err(bad("invalid sha1 hex")),
+        }
     }
     Ok(out)
 }
@@ -104,8 +115,8 @@ pub fn parse_sha1_hex(hex: &str) -> Result<[u8; 20], AuthError> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn verify_known_vector() {
+    #[test]
+    fn verify_known_vector() {
         let pw_sha1 = sha1_bytes(b"password");
         // "password" SHA1 is 5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8
         assert_eq!(
@@ -118,7 +129,46 @@ mod tests {
         hasher.update(pw_sha1);
         hasher.update(challenge);
         let response: [u8; 20] = hasher.finalize().into();
-        assert!(verify_with_password_sha1(&pw_sha1, challenge, &response).await);
+        assert!(verify_with_password_sha1(&pw_sha1, challenge, &response));
+
+        // Any single flipped bit, a truncated or an extended response must be rejected.
+        for i in 0..response.len() {
+            let mut bad = response;
+            bad[i] ^= 0x01;
+            assert!(!verify_with_password_sha1(&pw_sha1, challenge, &bad));
+        }
+        assert!(!verify_with_password_sha1(
+            &pw_sha1,
+            challenge,
+            &response[..19]
+        ));
+        let mut long = response.to_vec();
+        long.push(0);
+        assert!(!verify_with_password_sha1(&pw_sha1, challenge, &long));
+        assert!(!verify_with_password_sha1(
+            &pw_sha1[..19],
+            challenge,
+            &response
+        ));
+    }
+
+    #[test]
+    fn hex_parsing_is_strict() {
+        let ok = "5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8";
+        assert_eq!(parse_sha1_hex(ok).unwrap(), sha1_bytes(b"password"));
+        assert_eq!(
+            parse_sha1_hex(&ok.to_uppercase()).unwrap(),
+            sha1_bytes(b"password")
+        );
+        // `from_str_radix` accepts a sign; a hash must not.
+        assert!(parse_sha1_hex(&format!("+{}", &ok[1..])).is_err());
+        assert!(parse_sha1_hex(&format!("{}+f", &ok[..38])).is_err());
+        assert!(parse_sha1_hex(&ok[..39]).is_err());
+        assert!(parse_sha1_hex(&format!("{ok}0")).is_err());
+        assert!(parse_sha1_hex(&format!("{}g", &ok[..39])).is_err());
+        // Multi-byte characters must not panic or slip through.
+        assert!(parse_sha1_hex(&"é".repeat(20)).is_err());
+        assert!(parse_sha1_hex("").is_err());
     }
 }
 

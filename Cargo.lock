@@ -1042,6 +1042,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "socket2 0.5.10",
+ "subtle",
  "tempfile",
  "tokio",
  "tracing",

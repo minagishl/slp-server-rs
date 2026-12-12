@@ -40,7 +40,11 @@ impl AuthProvider for SimpleAuthProvider {
             if username != self.username {
                 return Err(AuthError::new(AuthErrorKind::NoSuchUser, "No such user"));
             }
-            Ok(verify_with_password_sha1(&self.password_sha1, challenge, response).await)
+            Ok(verify_with_password_sha1(
+                &self.password_sha1,
+                challenge,
+                response,
+            ))
         })
     }
 }
