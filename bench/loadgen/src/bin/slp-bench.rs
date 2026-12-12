@@ -126,6 +126,9 @@ fn target_argv(root: &Path, target: &str, port: u16) -> Option<Vec<String>> {
         "rust-baseline-alloc" => rust("target-baseline-alloc"),
         "rust-optimized" => rust("target-optimized"),
         "rust-optimized-alloc" => rust("target-optimized-alloc"),
+        // Any other `rust-<name>` runs `bench/.work/target-<name>/release/slpserver`, so build
+        // variants (e.g. other opt-levels) can be compared without touching this table.
+        t if t.starts_with("rust-") && t.len() > 5 => rust(&format!("target-{}", &t[5..])),
         "floor" => vec![
             loadgen_path(root).display().to_string(),
             "--reflector".into(),

@@ -11,7 +11,7 @@
 #   bench/linux.sh                  # results in bench/results/linux/
 #
 # Env: IMAGE (rust:1-slim), SCENARIOS (unicast-small,broadcast-small,burst), REPS (3),
-#      MODE (all | syscalls | perf)
+#      MODE (all | syscalls | perf | optlevel; `all` = syscalls + perf)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,7 @@ REPS="${REPS:-3}"
 MODE="${MODE:-all}"
 OUT="$ROOT/bench/results/linux"
 mkdir -p "$OUT"
-[ "$MODE" = perf ] || rm -f "$OUT"/strace-* "$OUT"/syscalls*
+case "$MODE" in all|syscalls) rm -f "$OUT"/strace-* "$OUT"/syscalls* ;; esac
 [ -d "$BASELINE" ] || { echo "run bench/prepare.sh baseline first"; exit 1; }
 
 docker run --rm --cap-add SYS_PTRACE \
@@ -31,7 +31,7 @@ docker run --rm --cap-add SYS_PTRACE \
   -e SCENARIOS="$SCENARIOS" -e REPS="$REPS" -e MODE="$MODE" \
   "$IMAGE" bash /src/bench/linux-inner.sh
 
-[ "$MODE" = perf ] && exit 0
+[ "$MODE" = perf ] || [ "$MODE" = optlevel ] && exit 0
 
 # ---- summary: syscalls per forwarded datagram --------------------------------------------------
 # Denominator = datagrams the server really processed = deliveries seen by the receivers / fan-out

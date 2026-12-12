@@ -22,26 +22,29 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = "0.2"
 indexmap = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
 sha1 = "0.10"
-socket2 = { version = "0.5", features = ["all"] }
+socket2 = "0.5"
 subtle = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "io-util"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 # recvmmsg/sendmmsg batching (the portable path needs no libc).
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
 [features]
+default = ["http-auth"]
+# `--httpAuth`: password lookup over HTTP(S). Pulls in reqwest/hyper/rustls, i.e. more than half of the
+# binary; build with `--no-default-features` for a server that does not need it.
+http-auth = ["dep:reqwest", "dep:serde"]
 # Counts heap allocations (benchmark harness only; never enabled in release builds).
 alloc-stats = []
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha1 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
@@ -51,4 +54,4 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-opt-level = "z"
+opt-level = 2

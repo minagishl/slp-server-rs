@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCENARIOS="${SCENARIOS:-unicast-small,broadcast-small,burst}"
 REPS="${REPS:-3}"
-MODE="${MODE:-all}" # all | syscalls | perf
+MODE="${MODE:-all}" # all | syscalls | perf | optlevel
 
 apt-get update -qq >/dev/null
 apt-get install -y -qq strace >/dev/null
@@ -45,7 +45,7 @@ WRAP
   done
 }
 
-if [ "$MODE" != perf ]; then
+if [ "$MODE" = all ] || [ "$MODE" = syscalls ]; then
 echo "== syscalls (strace -c) =="
 install_servers strace
 for sc in ${SCENARIOS//,/ }; do
@@ -55,7 +55,7 @@ for sc in ${SCENARIOS//,/ }; do
 done
 fi
 
-if [ "$MODE" != syscalls ]; then
+if [ "$MODE" = all ] || [ "$MODE" = perf ]; then
 echo "== latency / loss / buffer sizes (no strace) =="
 install_servers plain
 $BENCH run --root /fake --label perf --targets rust-baseline,rust-optimized \
@@ -63,5 +63,18 @@ $BENCH run --root /fake --label perf --targets rust-baseline,rust-optimized \
   --variant "opt-buf-4m=rust-optimized:--recv-buffer-kib 4096 --send-buffer-kib 4096" \
   --scenarios unicast-small,unicast-large,broadcast-large,burst,saturate --reps "$REPS" >/dev/null
 cp /fake/bench/results/perf.json /out/
+fi
+if [ "$MODE" = optlevel ]; then
+  echo "== opt-level z (shipped) vs 2 vs 3 =="
+  for lvl in 2 3; do
+    (cd /src && CARGO_PROFILE_RELEASE_OPT_LEVEL=$lvl CARGO_TARGET_DIR=/t/opt$lvl cargo build --release --quiet)
+    mkdir -p $F/target-opt$lvl/release
+    ln -sf /t/opt$lvl/release/slpserver $F/target-opt$lvl/release/slpserver
+  done
+  install_servers plain
+  $BENCH run --root /fake --label opt-level --targets rust-optimized,rust-opt2,rust-opt3 \
+    --scenarios unicast-large,broadcast-large,burst,saturate --reps "$REPS" >/dev/null
+  cp /fake/bench/results/opt-level.json /out/
+  ls -l /t/opt/release/slpserver /t/opt2/release/slpserver /t/opt3/release/slpserver | awk '{print $5, $9}' | tee /out/opt-level-sizes.txt
 fi
 echo done

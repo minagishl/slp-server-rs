@@ -9,6 +9,8 @@ pub mod protocol;
 pub mod server;
 pub mod udp;
 
-pub use auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
+#[cfg(feature = "http-auth")]
+pub use auth::HttpAuthProvider;
+pub use auth::{AuthProvider, JsonAuthProvider, SimpleAuthProvider};
 pub use monitor::MonitorState;
 pub use server::{ServerConfig, SlpServer};

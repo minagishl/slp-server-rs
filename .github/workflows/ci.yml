@@ -36,6 +36,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
+      # The server without HTTP auth support (about half the binary size) must keep working.
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - run: cargo test --all-targets --no-default-features
 
   # The benchmark tooling is a separate Cargo workspace (Unix only) and must keep compiling.
   bench-tools:

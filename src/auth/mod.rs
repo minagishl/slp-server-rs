@@ -6,10 +6,12 @@
 //! ```
 //! Client sends `hash (20 bytes) || username`.
 
+#[cfg(feature = "http-auth")]
 mod http;
 mod json;
 mod simple;
 
+#[cfg(feature = "http-auth")]
 pub use http::HttpAuthProvider;
 pub use json::JsonAuthProvider;
 pub use simple::SimpleAuthProvider;

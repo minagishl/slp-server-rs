@@ -2,7 +2,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use clap::Parser;
-use slp_server_rs::auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
+#[cfg(feature = "http-auth")]
+use slp_server_rs::auth::HttpAuthProvider;
+use slp_server_rs::auth::{AuthProvider, JsonAuthProvider, SimpleAuthProvider};
 use slp_server_rs::monitor::{self, MonitorState};
 use slp_server_rs::peer::{DEFAULT_MAX_IP_CACHE, DEFAULT_MAX_PEERS, DEFAULT_MAX_PENDING};
 use slp_server_rs::udp::{BufferSizes, Listen, DEFAULT_BUFFER_BYTES};
@@ -177,8 +179,17 @@ fn kib(n: usize) -> Option<usize> {
 
 async fn build_auth(args: &Args) -> Result<Option<Arc<dyn AuthProvider>>, String> {
     if let Some(url) = &args.http_auth {
-        eprintln!("using HttpAuthProvider url: {url}");
-        return Ok(Some(Arc::new(HttpAuthProvider::new(url.clone()))));
+        #[cfg(feature = "http-auth")]
+        {
+            // The query string may carry an API key: log the endpoint only.
+            let shown = url.split('?').next().unwrap_or(url);
+            eprintln!("using HttpAuthProvider url: {shown}");
+            return Ok(Some(Arc::new(HttpAuthProvider::new(url.clone()))));
+        }
+        #[cfg(not(feature = "http-auth"))]
+        return Err(format!(
+            "--httpAuth {url:?}: this build has no HTTP auth support (rebuild with the `http-auth` feature)"
+        ));
     }
     if let Some(path) = &args.json_auth {
         eprintln!("using JsonAuthProvider file: {path}");
