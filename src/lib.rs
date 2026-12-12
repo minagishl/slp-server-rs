@@ -1,5 +1,7 @@
 //! switch-lan-play compatible UDP relay server library.
 
+#[cfg(feature = "alloc-stats")]
+pub mod alloc_stats;
 pub mod auth;
 pub mod monitor;
 pub mod peer;

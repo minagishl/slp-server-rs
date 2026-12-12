@@ -6,6 +6,11 @@ use slp_server_rs::monitor::{self, MonitorState};
 use slp_server_rs::SlpServer;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(feature = "alloc-stats")]
+#[global_allocator]
+static ALLOCATOR: slp_server_rs::alloc_stats::CountingAlloc =
+    slp_server_rs::alloc_stats::CountingAlloc;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Parser)]
@@ -46,6 +51,9 @@ async fn main() {
         .init();
 
     let args = Args::parse();
+
+    #[cfg(feature = "alloc-stats")]
+    slp_server_rs::alloc_stats::spawn_signal_reporter();
 
     let auth: Option<Arc<dyn AuthProvider>> = match build_auth(&args).await {
         Ok(a) => a,
