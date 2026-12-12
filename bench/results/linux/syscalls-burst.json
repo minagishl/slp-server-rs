@@ -1,0 +1,205 @@
+{
+  "environment": {
+    "args": {
+      "duration": 6.0,
+      "reps": 1,
+      "targets": "rust-baseline,rust-optimized",
+      "warmup": 0.0
+    },
+    "baseline_sha": null,
+    "cpu": null,
+    "cpu_count": 8,
+    "date": "2026-12-12T14:47:47+0000",
+    "git_dirty": false,
+    "git_head": null,
+    "machine": "aarch64",
+    "memory_bytes": 8319705088,
+    "node": null,
+    "os": "Linux 7.0.14-linuxkit",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "uname": "Linux ebc7442cdb84 7.0.14-linuxkit #1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 aarch64 GNU/Linux",
+    "upstream_sha": null
+  },
+  "runs": [
+    {
+      "argv": [
+        "/fake/bench/.work/target-baseline/release/slpserver",
+        "--port",
+        "21001"
+      ],
+      "auth": {
+        "backend_requests_served": 0,
+        "joins_started": 0
+      },
+      "delivered_mbps": 5.707866666666667,
+      "delivered_pps": 7134.833333333333,
+      "expected_deliveries": 122880,
+      "generator": {
+        "cpu_pct_of_one_core": 82.41280678510171,
+        "cpu_s": 6.488074,
+        "saturated": false,
+        "setup_errors": 0,
+        "wall_s": 7.872652629
+      },
+      "hello_packets": 64,
+      "http_flood": null,
+      "jitter": {
+        "count": 42745,
+        "max_us": 22738.292,
+        "mean_us": 275.23684632120717,
+        "min_us": 0.124,
+        "p50_us": 133.667,
+        "p95_us": 217.083,
+        "p99_9_us": 10608.5,
+        "p99_us": 4980.209
+      },
+      "latency": {
+        "count": 42809,
+        "max_us": 49166.208,
+        "mean_us": 27720.127662010324,
+        "min_us": 1105.042,
+        "p50_us": 27628.0,
+        "p95_us": 31166.417,
+        "p99_9_us": 45115.792,
+        "p99_us": 38524.709
+      },
+      "loss_pct": 65.16194661458333,
+      "offered_pps": 20480.0,
+      "params": {
+        "auth_delay_ms": 100,
+        "burst": 32,
+        "burst_interval_ms": 100,
+        "clients": 64,
+        "duration_s": 6.0,
+        "fanout": 1,
+        "http_flood": 0,
+        "joins_per_sec": 20.0,
+        "pps_per_sender": 500.0,
+        "rx_threads": 4,
+        "senders": 64,
+        "size": 100,
+        "tx_threads": 1,
+        "warmup_s": 0.0
+      },
+      "received_deliveries": 42809,
+      "rep": 0,
+      "scenario": "burst",
+      "send_errors": 0,
+      "sender_lag": {
+        "count": 122880,
+        "max_us": 870.919,
+        "mean_us": 32.926132991536456,
+        "min_us": 0.0,
+        "p50_us": 30.543,
+        "p95_us": 65.543,
+        "p99_9_us": 411.084,
+        "p99_us": 93.419
+      },
+      "sent_measured": 122880,
+      "sent_total": 122880,
+      "server": {
+        "cpu_pct_of_one_core": 56.046804196700904,
+        "cpu_s": 4.576651,
+        "cpu_sys_s": 4.036927,
+        "cpu_us_per_delivery": 27.62193627820797,
+        "cpu_user_s": 0.539724,
+        "involuntary_ctx_switches": 29,
+        "peak_rss_mib": 3.5859375,
+        "rss_sampled_median_mib": 0.0,
+        "voluntary_ctx_switches": 490752,
+        "wall_s": 8.165766212
+      },
+      "target": "rust-baseline"
+    },
+    {
+      "argv": [
+        "/fake/bench/.work/target-optimized/release/slpserver",
+        "--port",
+        "21002"
+      ],
+      "auth": {
+        "backend_requests_served": 0,
+        "joins_started": 0
+      },
+      "delivered_mbps": 16.384,
+      "delivered_pps": 20480.0,
+      "expected_deliveries": 122880,
+      "generator": {
+        "cpu_pct_of_one_core": 80.0455961934273,
+        "cpu_s": 6.300133999999999,
+        "saturated": false,
+        "setup_errors": 0,
+        "wall_s": 7.870681586
+      },
+      "hello_packets": 64,
+      "http_flood": null,
+      "jitter": {
+        "count": 122816,
+        "max_us": 23716.25,
+        "mean_us": 7.418054194893173,
+        "min_us": 0.0,
+        "p50_us": 0.917,
+        "p95_us": 10.0,
+        "p99_9_us": 487.792,
+        "p99_us": 55.166
+      },
+      "latency": {
+        "count": 122880,
+        "max_us": 23845.041,
+        "mean_us": 220.6822895670573,
+        "min_us": 71.125,
+        "p50_us": 148.208,
+        "p95_us": 291.666,
+        "p99_9_us": 18271.958,
+        "p99_us": 1297.792
+      },
+      "loss_pct": 0.0,
+      "offered_pps": 20480.0,
+      "params": {
+        "auth_delay_ms": 100,
+        "burst": 32,
+        "burst_interval_ms": 100,
+        "clients": 64,
+        "duration_s": 6.0,
+        "fanout": 1,
+        "http_flood": 0,
+        "joins_per_sec": 20.0,
+        "pps_per_sender": 500.0,
+        "rx_threads": 4,
+        "senders": 64,
+        "size": 100,
+        "tx_threads": 1,
+        "warmup_s": 0.0
+      },
+      "received_deliveries": 122880,
+      "rep": 0,
+      "scenario": "burst",
+      "send_errors": 0,
+      "sender_lag": {
+        "count": 122880,
+        "max_us": 17211.71,
+        "mean_us": 69.1439426188151,
+        "min_us": 0.0,
+        "p50_us": 34.876,
+        "p95_us": 67.918,
+        "p99_9_us": 11312.627,
+        "p99_us": 204.5
+      },
+      "sent_measured": 122880,
+      "sent_total": 122880,
+      "server": {
+        "cpu_pct_of_one_core": 11.975433319221528,
+        "cpu_s": 0.981063,
+        "cpu_sys_s": 0.857011,
+        "cpu_us_per_delivery": 3.99195556640625,
+        "cpu_user_s": 0.124052,
+        "involuntary_ctx_switches": 2,
+        "peak_rss_mib": 3.71484375,
+        "rss_sampled_median_mib": 0.0,
+        "voluntary_ctx_switches": 82833,
+        "wall_s": 8.192296461
+      },
+      "target": "rust-optimized"
+    }
+  ]
+}

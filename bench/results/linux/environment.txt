@@ -1,0 +1,1 @@
+kernel: Linux 7.0.14-linuxkit  cpus: 8  rustc: rustc 1.100.1 (20ddd0171 2026-11-25)  strace: strace -- version 6.13
