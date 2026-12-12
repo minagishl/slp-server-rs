@@ -7,6 +7,7 @@ pub mod monitor;
 pub mod peer;
 pub mod protocol;
 pub mod server;
+pub mod udp;
 
 pub use auth::{AuthProvider, HttpAuthProvider, JsonAuthProvider, SimpleAuthProvider};
 pub use monitor::MonitorState;
