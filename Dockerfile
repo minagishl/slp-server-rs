@@ -8,8 +8,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release
 
-FROM alpine:3.21
-RUN apk add --no-cache ca-certificates
+# The binary is statically linked (musl) and carries its own TLS roots (webpki-roots), so the
+# runtime image needs nothing else: no libc, no shell, no CA bundle.
+FROM scratch
 WORKDIR /app
 COPY --from=builder /app/target/release/slpserver /usr/local/bin/slpserver
 COPY users.json users_schema.json ./
