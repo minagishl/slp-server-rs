@@ -22,8 +22,11 @@ pub enum Listen {
     Addr(IpAddr),
 }
 
-/// Default socket buffer request: absorbs bursts without hoarding kernel memory.
-pub const DEFAULT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+/// Default socket buffer request. Benchmarks (bench/README.md) show no loss difference between the
+/// OS default and 1-4 MiB with realistic traffic, while under overload the queueing delay grows
+/// with the buffer (macOS, saturated: ~27 ms OS default, ~37 ms 1 MiB, ~81 ms 2 MiB, ~150 ms
+/// 4 MiB). 1 MiB keeps burst headroom (Linux defaults to ~208 KiB) at the smallest delay cost.
+pub const DEFAULT_BUFFER_BYTES: usize = 1024 * 1024;
 
 /// Requested kernel socket buffer sizes in bytes (`None` keeps the OS default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
