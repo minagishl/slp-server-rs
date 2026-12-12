@@ -14,6 +14,9 @@ use tracing_subscriber::EnvFilter;
 static ALLOCATOR: slp_server_rs::alloc_stats::CountingAlloc =
     slp_server_rs::alloc_stats::CountingAlloc;
 
+/// Worker threads of the async runtime (see bench/README.md for how this was chosen).
+const DEFAULT_WORKER_THREADS: usize = 2;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Parser)]
@@ -57,6 +60,10 @@ struct Args {
     #[arg(long, default_value_t = DEFAULT_BUFFER_BYTES / 1024, env = "SLP_SEND_BUFFER_KIB")]
     send_buffer_kib: usize,
 
+    /// Async runtime worker threads; 0 runs everything on one thread.
+    #[arg(long, default_value_t = DEFAULT_WORKER_THREADS, env = "SLP_WORKER_THREADS")]
+    worker_threads: usize,
+
     /// Maximum number of tracked peers
     #[arg(long, default_value_t = DEFAULT_MAX_PEERS, env = "SLP_MAX_PEERS")]
     max_peers: usize,
@@ -75,16 +82,29 @@ struct Args {
     legacy_unauthenticated_broadcast: bool,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    let args = Args::parse();
+    let mut builder = if args.worker_threads == 0 {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut b = tokio::runtime::Builder::new_multi_thread();
+        b.worker_threads(args.worker_threads);
+        b
+    };
+    let runtime = builder
+        .enable_all()
+        .build()
+        .expect("failed to build the async runtime");
+    runtime.block_on(run(args));
+}
+
+async fn run(args: Args) {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .with_writer(std::io::stderr)
         .init();
-
-    let args = Args::parse();
 
     #[cfg(feature = "alloc-stats")]
     slp_server_rs::alloc_stats::spawn_signal_reporter();
