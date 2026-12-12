@@ -5,3 +5,4 @@
 *.log
 bench/.work/
 bench/loadgen/target/
+bench/hashbench/target/
